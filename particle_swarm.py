@@ -1,222 +1,169 @@
-import json
 import random
 import numpy as np
 from copy import deepcopy
-from concurrent.futures import ThreadPoolExecutor
-from plot import plot_route
+import requests
 
+# --- Distance Calculation ---
+def get_distance(start, end):
 
-# Function to read input data from a given JSON file
-def read_input_data(filename):
-    with open(filename) as f:
-        data = json.load(f)
-    return data['packages'], data['cars'], data['depot']
+    url = f"https://router.project-osrm.org/route/v1/driving/{start[0]},{start[1]};{end[0]},{end[1]}?geometries=geojson"
+    response = requests.get(url)
+    data = response.json()
+    if "routes" in data and len(data["routes"]) > 0:
+        return data["routes"][0]["distance"]
+    else:
+        return float('inf')
 
-
-# Precompute the distance matrix (including depot and package locations)
 def generate_distance_matrix(packages, depot):
-    locations = [depot['depot_coordinates']] + [pkg['coordinates'] for pkg in packages]
-    distance_matrix = np.zeros((len(locations), len(locations)))
-
-    for i, loc1 in enumerate(locations):
-        for j, loc2 in enumerate(locations):
+    locations = [depot] + packages
+    n = len(locations)
+    distance_matrix = np.zeros((n, n))
+    for i in range(n):
+        start = (locations[i]["latitude"], locations[i]["longitude"])
+        for j in range(n):
             if i != j:
-                distance_matrix[i, j] = calculate_distance(loc1, loc2)
-
+                end = (locations[j]["latitude"], locations[j]["longitude"])
+                distance_matrix[i, j] = get_distance(start, end)
     return distance_matrix
 
-
-# Function to calculate Euclidean distance
-def calculate_distance(coord1, coord2):
-    return np.sqrt((coord2[0] - coord1[0]) ** 2 + (coord2[1] - coord1[1]) ** 2)
-
-
-# Calculate total distance and fuel consumption of a given route using the distance matrix
+# --- Fitness Function ---
 def calculate_fitness(route, distance_matrix, packages, cars):
+    # Map package id → package info
+    package_dict = {pkg['id']: pkg for pkg in packages}
+    # Map package id → index in distance_matrix (1-based, depot is 0)
+    package_index = {pkg['id']: i + 1 for i, pkg in enumerate(packages)}
+
     total_distance = 0
     total_fuel = 0
-    total_weight = 0
     assigned_packages = set()
 
     for car_id, car_route in route.items():
         if not car_route:
             continue
 
-        car = next(car for car in cars if car['car_id'] == car_id)
-        car_capacity = car['max_supported_weight']
-        car_fuel_consumption = car['fuel_consumption']
+        car = next(c for c in cars if c['id'] == car_id)
+        car_capacity = car['maxWeight']
+        car_fuel = car['consumption']
 
-        # Calculate distance for the car's route
-        current_location = 0  # Start from the depot (index 0 in distance_matrix)
-        for i in range(len(car_route)):
-            current_package = car_route[i]
-            assigned_packages.add(current_package)
-            if i == 0:
-                total_distance += distance_matrix[0, current_package]
-            else:
-                total_distance += distance_matrix[car_route[i - 1], current_package]
+        route_distance = 0
+        current_index = 0  # depot index
 
-        # Calculate weight and fuel usage
-        for package_id in car_route:
-            total_weight += packages[package_id - 1]['weight']
+        for pkg_id in car_route:
+            assigned_packages.add(pkg_id)
+            pkg_idx = package_index[pkg_id]
+            route_distance += distance_matrix[current_index][pkg_idx]
+            current_index = pkg_idx
 
-        total_fuel += (total_distance / 100) * car_fuel_consumption
+        # Add distance back to depot
+        route_distance += distance_matrix[current_index][0]
 
-    # Penalize if not all packages are delivered
+        total_distance += route_distance
+        total_weight = sum(package_dict[pkg_id]['weight'] for pkg_id in car_route)
+        total_fuel += (route_distance / 100) * car_fuel
+
+        # Overload penalty
+        if total_weight > car_capacity:
+            total_distance += 1000000
+
+    # Undelivered packages penalty
     if len(assigned_packages) != len(packages):
-        total_distance += 10000  # Add a large penalty
+        total_distance += 1000000
 
     return total_distance + total_fuel
 
 
-# PSO Class
+# --- Random Solution ---
+def create_random_solution(packages, cars):
+    package_ids = [pkg['id'] for pkg in packages]
+    solution = {car['id']: [] for car in cars}
+    available_packages = package_ids.copy()
+
+    # Random assignment respecting capacity
+    for car in cars:
+        car_capacity = car['maxWeight']
+        car_route = []
+        current_weight = 0
+        while available_packages:
+            pkg_id = random.choice(available_packages)
+            pkg_weight = next(p['weight'] for p in packages if p['id'] == pkg_id)
+            if current_weight + pkg_weight <= car_capacity:
+                car_route.append(pkg_id)
+                current_weight += pkg_weight
+                available_packages.remove(pkg_id)
+            else:
+                break
+        solution[car['id']] = car_route
+
+    # Assign remaining packages randomly
+    for pkg_id in available_packages:
+        car_id = random.choice(list(solution.keys()))
+        solution[car_id].append(pkg_id)
+
+    return solution
+
+# --- PSO Algorithm ---
 class PSO:
-    def __init__(self, num_particles, num_iterations, w, c1, c2, packages, cars, distance_matrix):
-        self.num_particles = num_particles
-        self.num_iterations = num_iterations
-        self.w = w  # Inertia weight
-        self.c1 = c1  # Cognitive weight
-        self.c2 = c2  # Social weight
+    def __init__(self, packages, cars, depot, num_particles=30, iterations=100, w=0.5, c1=1.5, c2=1.5):
         self.packages = packages
         self.cars = cars
-        self.distance_matrix = distance_matrix
-        self.particles = self.initialize_particles()
+        self.depot = depot
+        self.distance_matrix = generate_distance_matrix(self.packages, self.depot)
+        self.num_particles = num_particles
+        self.iterations = iterations
+        self.w, self.c1, self.c2 = w, c1, c2
+
+        self.particles = []
         self.global_best_position = None
         self.global_best_fitness = float('inf')
+        self.initialize_particles()
 
     def initialize_particles(self):
-        particles = []
         for _ in range(self.num_particles):
-            particle = self.create_random_solution()
-            fitness = calculate_fitness(particle, self.distance_matrix, self.packages, self.cars)
-            particles.append({
-                'position': particle,
+            position = create_random_solution(self.packages, self.cars)
+            fitness = calculate_fitness(position, self.distance_matrix, self.packages, self.cars)
+            particle = {
+                'position': position,
                 'fitness': fitness,
-                'velocity': self.initialize_velocity(),
-                'best_position': particle,
+                'best_position': deepcopy(position),
                 'best_fitness': fitness
-            })
-        return particles
+            }
+            self.particles.append(particle)
+            if fitness < self.global_best_fitness:
+                self.global_best_fitness = fitness
+                self.global_best_position = deepcopy(position)
 
-    def initialize_velocity(self):
-        velocity = {car['car_id']: np.random.uniform(-1, 1, len(self.packages)) for car in self.cars}
-        return velocity
-
-    def create_random_solution(self):
-        solution = {}
-        available_packages = set(range(1, len(self.packages) + 1))  # Track available packages as a set
-        assigned_packages = set()  # To track assigned packages globally
-
-        # Assign packages to cars
-        for car in self.cars:
-            car_capacity = car['max_supported_weight']
-            assigned_packages_car = []  # Track assigned packages for this car
-            total_weight = 0
-
-            while available_packages and total_weight < car_capacity:
-                # Randomly select a package from the available ones
-                package_id = random.choice(list(available_packages))  # Convert to list to sample
-                package_weight = self.packages[package_id - 1]['weight']
-
-                # If the package can fit in the car, assign it
-                if total_weight + package_weight <= car_capacity:
-                    assigned_packages_car.append(package_id)
-                    total_weight += package_weight
-                    assigned_packages.add(package_id)  # Mark this package as assigned
-                    available_packages.remove(package_id)  # Remove from available packages
-                else:
-                    # If the package doesn't fit, skip it and try again
-                    break
-
-            # Store the assigned packages for this car
-            solution[car['car_id']] = assigned_packages_car
-
-        # After all cars have been assigned packages, check if all packages are delivered
-        if len(assigned_packages) != len(self.packages):
-            # If some packages are not assigned, reassign them randomly
-            remaining_packages = list(set(range(1, len(self.packages) + 1)) - assigned_packages)
-            for package_id in remaining_packages:
-                # Randomly assign remaining packages to any car with available capacity
-                for car in self.cars:
-                    car_capacity = car['max_supported_weight']
-                    if sum(self.packages[pid - 1]['weight'] for pid in solution[car['car_id']]) < car_capacity:
-                        solution[car['car_id']].append(package_id)
-                        assigned_packages.add(package_id)
-                        break
-
-        return solution
-
-    def update_velocity(self, particle, global_best_position):
-        for car_id in particle['velocity']:
-            if car_id in global_best_position:
-                for i in range(len(particle['velocity'][car_id])):
-                    if i < len(particle['position'][car_id]) and i < len(global_best_position[car_id]):
-                        cognitive_component = self.c1 * random.random() * (
-                                particle['best_position'][car_id][i] - particle['position'][car_id][i])
-                        social_component = self.c2 * random.random() * (
-                                global_best_position[car_id][i] - particle['position'][car_id][i])
-                        particle['velocity'][car_id][i] = self.w * particle['velocity'][car_id][
-                            i] + cognitive_component + social_component
-
-    def update_position(self, particle):
-        for car_id in particle['position']:
-            for i in range(len(particle['position'][car_id])):
-                particle['position'][car_id][i] = int(particle['position'][car_id][i] + particle['velocity'][car_id][i])
-                if particle['position'][car_id][i] < 1:
-                    particle['position'][car_id][i] = 1
-                if particle['position'][car_id][i] > len(self.packages):
-                    particle['position'][car_id][i] = len(self.packages)
+    def get_neighbor(self, solution):
+        # Swap packages between two random cars
+        neighbor = deepcopy(solution)
+        car_ids = list(neighbor.keys())
+        car1, car2 = random.sample(car_ids, 2)
+        if neighbor[car1] and neighbor[car2]:
+            idx1 = random.randint(0, len(neighbor[car1])-1)
+            idx2 = random.randint(0, len(neighbor[car2])-1)
+            neighbor[car1][idx1], neighbor[car2][idx2] = neighbor[car2][idx2], neighbor[car1][idx1]
+        return neighbor
 
     def optimize(self):
-        with ThreadPoolExecutor() as executor:
-            for _ in range(self.num_iterations):
-                futures = []
-                for particle in self.particles:
-                    futures.append(executor.submit(self.evaluate_fitness, particle))
+        for _ in range(self.iterations):
+            for particle in self.particles:
+                # Generate neighbor as new position
+                new_position = self.get_neighbor(particle['position'])
+                new_fitness = calculate_fitness(new_position, self.distance_matrix, self.packages, self.cars)
 
-                for future in futures:
-                    future.result()  # Ensure completion
+                # Update personal best
+                if new_fitness < particle['best_fitness']:
+                    particle['best_position'] = deepcopy(new_position)
+                    particle['best_fitness'] = new_fitness
 
-                for particle in self.particles:
-                    self.update_velocity(particle, self.global_best_position)
-                    self.update_position(particle)
+                # Update global best
+                if new_fitness < self.global_best_fitness:
+                    self.global_best_position = deepcopy(new_position)
+                    self.global_best_fitness = new_fitness
+
+                # Move particle towards personal and global best (simplified discrete PSO)
+                if random.random() < 0.5:
+                    particle['position'] = deepcopy(particle['best_position'])
+                else:
+                    particle['position'] = deepcopy(self.global_best_position)
 
         return self.global_best_position, self.global_best_fitness
-
-    def evaluate_fitness(self, particle):
-        fitness = calculate_fitness(particle['position'], self.distance_matrix, self.packages, self.cars)
-        if fitness < particle['best_fitness']:
-            particle['best_fitness'] = fitness
-            particle['best_position'] = deepcopy(particle['position'])
-
-        if fitness < self.global_best_fitness:
-            self.global_best_fitness = fitness
-            self.global_best_position = deepcopy(particle['position'])
-
-
-# Main function to load data and run the optimization
-def main(file, num_particles=30, num_iterations=100, w=0.5, c1=1.5, c2=1.5):
-    filename = "test/" + file + ".json"
-    packages, cars, depot = read_input_data(filename)
-    distance_matrix = generate_distance_matrix(packages, depot)
-
-    # Initialize PSO and optimize
-    pso = PSO(num_particles, num_iterations, w, c1, c2, packages, cars, distance_matrix)
-    best_position, best_fitness = pso.optimize()
-
-    output_file = "particle_swarm/" + file + ".out"
-
-    # Save the best fitness and route to a file
-    with open(output_file, 'w') as f:
-        f.write(f"Best fitness: {best_fitness}\n")
-        f.write(f"Best route: {best_position}\n")
-
-    image_output = "particle_swarm/" + file + ".png"
-    plot_route(best_position, {"cars": cars, "depot": depot, "packages": packages}, image_output)
-    print("Executed PSO for test " + file)
-
-
-def execute_pso(file, num_particles, num_iterations, w, c1, c2):
-    main(file, num_particles, num_iterations, w, c1, c2)
-
-

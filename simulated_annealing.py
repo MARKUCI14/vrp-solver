@@ -1,171 +1,126 @@
+import requests
 import random
 import math
-import json
-import numpy as np
-import copy
-from plot import plot_route
 
 
-# Read the input data from JSON file
-def load_input(file_path):
-    with open(file_path, 'r') as f:
-        data = json.load(f)
-    return data
+# --- Distance Calculation ---
+def get_distance(start, end):
+    url = f"https://router.project-osrm.org/route/v1/driving/{start[0]},{start[1]};{end[0]},{end[1]}?geometries=geojson"
+    response = requests.get(url)
+    data = response.json()
+    if "routes" in data and len(data["routes"]) > 0:
+        return data["routes"][0]["distance"]
+    else:
+        return float('inf')
 
 
-# Calculate Euclidean distance between two points
-def euclidean_distance(p1, p2):
-    return math.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2)
+def generate_distance_matrix(packages, depot):
+    locations = [depot] + packages
+    n = len(locations)
+    distance_matrix = [[0] * n for _ in range(n)]
+    for i in range(n):
+        start = (locations[i]["latitude"], locations[i]["longitude"])
+        for j in range(n):
+            if i != j:
+                end = (locations[j]["latitude"], locations[j]["longitude"])
+                distance_matrix[i][j] = get_distance(start, end)
+    return distance_matrix
 
 
-# Calculate total distance (fitness) of a given solution
+# --- Fitness Function ---
 def calculate_fitness(route, distance_matrix, packages, cars):
+    # Map package id → package info
+    package_dict = {pkg['id']: pkg for pkg in packages}
+    # Map package id → index in distance_matrix (1-based, depot is 0)
+    package_index = {pkg['id']: i + 1 for i, pkg in enumerate(packages)}
+
     total_distance = 0
     total_fuel = 0
-    total_weight = 0
     assigned_packages = set()
 
     for car_id, car_route in route.items():
         if not car_route:
             continue
 
-        # Debugging line to check the car_id being used
+        car = next(c for c in cars if c['id'] == car_id)
+        car_capacity = car['maxWeight']
+        car_fuel = car['consumption']
 
-        # Find the car dictionary using car_id
-        car = next((car for car in cars if car['car_id'] == car_id), None)
+        route_distance = 0
+        current_index = 0  # depot index
 
-        if car is None:
-            continue  # Skip this car if no match is found
+        for pkg_id in car_route:
+            assigned_packages.add(pkg_id)
+            pkg_idx = package_index[pkg_id]
+            route_distance += distance_matrix[current_index][pkg_idx]
+            current_index = pkg_idx
 
-        car_capacity = car['max_supported_weight']
-        car_fuel_consumption = car['fuel_consumption']
+        # Add distance back to depot
+        route_distance += distance_matrix[current_index][0]
 
-        # Calculate distance for the car's route
-        current_location = 0  # Start from the depot (index 0 in distance_matrix)
-        for i in range(len(car_route)):
-            current_package = car_route[i]
-            assigned_packages.add(current_package)
-            if i == 0:
-                total_distance += distance_matrix[0][current_package]
-            else:
-                total_distance += distance_matrix[car_route[i - 1]][current_package]
+        total_distance += route_distance
+        total_weight = sum(package_dict[pkg_id]['weight'] for pkg_id in car_route)
+        total_fuel += (route_distance / 100) * car_fuel
 
-        # Calculate weight and fuel usage
-        for package_id in car_route:
-            total_weight += packages[package_id - 1]['weight']
+        # Overload penalty
+        if total_weight > car_capacity:
+            total_distance += 1000000
 
-        total_fuel += (total_distance / 100) * car_fuel_consumption
-
-    # Penalize if not all packages are delivered
+    # Undelivered packages penalty
     if len(assigned_packages) != len(packages):
-        total_distance += 10000  # Add a large penalty
+        total_distance += 1000000
 
     return total_distance + total_fuel
 
 
-# Temperature schedule for simulated annealing
-def temperature_schedule(initial_temp, final_temp, iteration):
-    return initial_temp * (final_temp / initial_temp) ** (iteration / 1000)
 
-
-# Function to generate an initial random solution (simple random assignment of packages to cars)
+# --- Initial Solution ---
 def generate_initial_solution(packages, cars):
-    car_routes = {car['car_id']: [] for car in cars}
-    random.shuffle(packages)
+    package_ids = [pkg['id'] for pkg in packages]
+    solution = {car['id']: [] for car in cars}
 
-    for i, package in enumerate(packages):
-        car_id = random.choice([car['car_id'] for car in cars])
-        car_routes[car_id].append(package['package_id'])
-
-    return car_routes
-
-
-# Function to swap two packages between two cars in the route (a simple mutation)
-def mutate_solution(solution, packages, cars):
-    car_ids = list(solution.keys())
-    car1_id, car2_id = random.sample(car_ids, 2)
-    if solution[car1_id] and solution[car2_id]:
-        package1 = random.choice(solution[car1_id])
-        package2 = random.choice(solution[car2_id])
-        solution[car1_id].remove(package1)
-        solution[car2_id].remove(package2)
-        solution[car1_id].append(package2)
-        solution[car2_id].append(package1)
+    # Randomly assign packages to cars
+    for pkg_id in package_ids:
+        car_id = random.choice(list(solution.keys()))
+        solution[car_id].append(pkg_id)
     return solution
 
 
-# Simulated Annealing algorithm with added parameters
-def simulated_annealing(packages, cars, depot, initial_temp=1000, final_temp=1, iterations=1000):
-    # Calculate distance matrix (example: Euclidean distance between points)
-    distance_matrix = [[0] * (len(packages) + 1) for _ in range(len(packages) + 1)]
-    for i in range(len(packages)):
-        for j in range(len(packages)):
-            if i != j:
-                dist = math.sqrt((packages[i]['coordinates'][0] - packages[j]['coordinates'][0]) ** 2 +
-                                 (packages[i]['coordinates'][1] - packages[j]['coordinates'][1]) ** 2)
-                distance_matrix[i + 1][j + 1] = dist
-    for i in range(len(packages)):
-        depot_distance = math.sqrt((packages[i]['coordinates'][0] - depot['depot_coordinates'][0]) ** 2 +
-                                   (packages[i]['coordinates'][1] - depot['depot_coordinates'][1]) ** 2)
-        distance_matrix[0][i + 1] = depot_distance
-        distance_matrix[i + 1][0] = depot_distance
+# --- Neighbor Function ---
+def get_neighbor(route):
+    new_route = {car_id: route_list.copy() for car_id, route_list in route.items()}
+    car_ids = list(new_route.keys())
+    car1, car2 = random.sample(car_ids, 2)
+    if new_route[car1] and new_route[car2]:
+        idx1 = random.randint(0, len(new_route[car1]) - 1)
+        idx2 = random.randint(0, len(new_route[car2]) - 1)
+        new_route[car1][idx1], new_route[car2][idx2] = new_route[car2][idx2], new_route[car1][idx1]
+    return new_route
 
-    # Initial solution
+
+# --- Simulated Annealing ---
+def simulated_annealing(packages, cars, depot, initial_temp=10000, cooling_rate=0.995, iterations=1000):
+    distance_matrix = generate_distance_matrix(packages, depot)
     current_solution = generate_initial_solution(packages, cars)
     current_fitness = calculate_fitness(current_solution, distance_matrix, packages, cars)
 
-    # Initial temperature and cooling schedule
-    temperature = initial_temp
-    best_solution = copy.deepcopy(current_solution)
+    best_solution = current_solution
     best_fitness = current_fitness
+    temp = initial_temp
 
-    # Simulated Annealing process
-    for i in range(iterations):
-        # Create a neighboring solution by mutation
-        new_solution = mutate_solution(copy.deepcopy(current_solution), packages, cars)
-        new_fitness = calculate_fitness(new_solution, distance_matrix, packages, cars)
+    for _ in range(iterations):
+        neighbor = get_neighbor(current_solution)
+        neighbor_fitness = calculate_fitness(neighbor, distance_matrix, packages, cars)
 
-        # Calculate the change in fitness
-        fitness_change = new_fitness - current_fitness
+        delta = neighbor_fitness - current_fitness
+        if delta < 0 or random.random() < math.exp(-delta / temp):
+            current_solution = neighbor
+            current_fitness = neighbor_fitness
 
-        # Acceptance criteria (Metropolis criterion)
-        if fitness_change < 0 or random.random() < math.exp(-fitness_change / temperature):
-            current_solution = new_solution
-            current_fitness = new_fitness
+            if current_fitness < best_fitness:
+                best_solution = current_solution
+                best_fitness = current_fitness
 
-        # Update the best solution found
-        if current_fitness < best_fitness:
-            best_solution = copy.deepcopy(current_solution)
-            best_fitness = current_fitness
-
-        # Decrease the temperature
-        temperature = temperature_schedule(initial_temp, final_temp, i)
+        temp *= cooling_rate
 
     return best_solution, best_fitness
-
-
-# Main function to run the algorithm
-def execute_sa(file, initial_temp=1500, final_temp=0.1, iterations=2000):
-    # Load the input data
-    filename = "test/" + file + ".json"
-    data = load_input(filename)
-
-    # Extract data
-    packages = data['packages']
-    cars = data['cars']
-    depot = data['depot']
-
-    # Run Simulated Annealing
-    best_solution, best_fitness = simulated_annealing(packages, cars, depot, initial_temp, final_temp, iterations)
-
-    output_file = "simulated_annealing/" + file + ".out"
-
-    # Save the best fitness and route to a file
-    with open(output_file, 'w') as f:
-        f.write(f"Best fitness: {best_fitness}\n")
-        f.write(f"Best route: {best_solution}\n")
-
-    image_output = "simulated_annealing/" + file + ".png"
-    plot_route(best_solution, {"cars": cars, "depot": data["depot"], "packages": packages}, image_output)
-    print("Executed SA for test " + file)
-
