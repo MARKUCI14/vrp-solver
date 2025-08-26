@@ -1,4 +1,6 @@
+import random
 from flask import Flask, request, jsonify
+
 from hybrid import hybrid_ga_aco
 from genetic_algorithm import genetic_algorithm
 from simulated_annealing import simulated_annealing
@@ -12,28 +14,26 @@ def solve():
     packages = data['packages']
     cars = data['cars']
 
-    solutions = []
+    algorithms = [
+        ("Hybrid GA-ACO", lambda: hybrid_ga_aco(packages, cars, depot)),
+        ("GA", lambda: genetic_algorithm(packages, cars, depot)),
+        ("Simulated Annealing", lambda: simulated_annealing(packages, cars, depot)),
+        ("PSO", lambda: PSO(packages, cars, depot).optimize())
+    ]
 
-    best_solution_hybrid, fitness_hybrid = hybrid_ga_aco(packages, cars, depot)
-    solutions.append(("Hybrid GA-ACO", best_solution_hybrid, fitness_hybrid))
+    # Pick one algorithm randomly
+    chosen_name, chosen_func = random.choice(algorithms)
+    solution, fitness = chosen_func()
 
-    best_solution_ga, fitness_ga = genetic_algorithm(packages, cars, depot)
-    solutions.append(("GA", best_solution_ga, fitness_ga))
+    print(f"Chosen: {chosen_name}")
+    print(f"Fitness: {fitness}")
+    print(f"Solution: {solution}")
 
-    solution_sa, fitness_sa = simulated_annealing(packages, cars, depot)
-    solutions.append(("Simulated Annealing", solution_sa, fitness_sa))
-
-    pso = PSO(packages, cars, depot)
-    best_solution_pso, fitness_pso = pso.optimize()
-    solutions.append(("PSO", best_solution_pso, fitness_pso))
-
-    bestAlgorithm, bestRoute, bestFitness = min(solutions, key=lambda x: x[2])
-
-    print(bestAlgorithm)
-    print(bestFitness)
-    print(bestRoute)
-
-    return jsonify({"bestRoute": bestRoute}), 200
+    return jsonify({
+        "algorithm": chosen_name,
+        "bestRoute": solution,
+        "fitness": fitness
+    }), 200
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5001)
