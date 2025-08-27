@@ -1,10 +1,27 @@
 import random
 from flask import Flask, request, jsonify
+import threading
 
 from hybrid import hybrid_ga_aco
 from genetic_algorithm import genetic_algorithm
 from simulated_annealing import simulated_annealing
 from particle_swarm import PSO
+
+
+def execute_algorithm(name, func, results):
+    try:
+        solution, fitness = func()
+        results[name] = {
+            "algorithm": name,
+            "bestRoute": solution,
+            "fitness": fitness
+        }
+    except Exception as e:
+        results[name] = {
+            "algorithm": name,
+            "error": str(e)
+        }
+
 
 app = Flask(__name__)
 @app.route('/api/solver', methods=['POST'])
@@ -21,19 +38,29 @@ def solve():
         ("PSO", lambda: PSO(packages, cars, depot).optimize())
     ]
 
-    # Pick one algorithm randomly
-    chosen_name, chosen_func = random.choice(algorithms)
-    solution, fitness = chosen_func()
+    results = {}
+    threads = []
+    for name, func in algorithms:
+        t = threading.Thread(target=execute_algorithm, name=name, args=(name, func, results))
+        t.start()
+        threads.append(t)
 
-    print(f"Chosen: {chosen_name}")
-    print(f"Fitness: {fitness}")
-    print(f"Solution: {solution}")
+    for t in threads:
+        t.join()
 
-    return jsonify({
-        "algorithm": chosen_name,
-        "bestRoute": solution,
-        "fitness": fitness
-    }), 200
+    for algo_name, res in results.items():
+        if "error" in res:
+            print(f"{algo_name} failed with error: {res['error']}")
+        else:
+            print(f"{algo_name}: {res['fitness']}")
+
+    valid_results = [res for res in results.values() if "fitness" in res]
+    if not valid_results:
+        return jsonify({"error": "All algorithms failed"}), 500
+
+    best = min(valid_results, key=lambda x: x["fitness"])
+
+    return jsonify(best), 200
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5001)
