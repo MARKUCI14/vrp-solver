@@ -270,4 +270,6 @@ pdf_test_value/
 simulated_annealing/
 test/
 
+results/
+
 # End of https://www.toptal.com/developers/gitignore/api/python,pycharm+all

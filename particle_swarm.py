@@ -63,11 +63,11 @@ def calculate_fitness(route, distance_matrix, packages, cars):
 
         # Overload penalty
         if total_weight > car_capacity:
-            total_distance += 1000000
+            total_distance += 10000000000
 
     # Undelivered packages penalty
     if len(assigned_packages) != len(packages):
-        total_distance += 1000000
+        total_distance += 10000000000
 
     return total_distance + total_fuel
 

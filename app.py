@@ -1,6 +1,7 @@
-import random
+import time
 from flask import Flask, request, jsonify
 import threading
+import os
 
 from hybrid import hybrid_ga_aco
 from genetic_algorithm import genetic_algorithm
@@ -9,12 +10,15 @@ from particle_swarm import PSO
 
 
 def execute_algorithm(name, func, results):
+    start_time = time.time()
     try:
         solution, fitness = func()
+        end_time = time.time()
         results[name] = {
             "algorithm": name,
             "bestRoute": solution,
-            "fitness": fitness
+            "fitness": fitness,
+            "time": round(end_time - start_time, 4)
         }
     except Exception as e:
         results[name] = {
@@ -27,10 +31,11 @@ app = Flask(__name__)
 @app.route('/api/solver', methods=['POST'])
 def solve():
     data = request.get_json()
+    print("Received data:", data)
     depot = data['depot']
     packages = data['packages']
     cars = data['cars']
-
+    print('\n')
     algorithms = [
         ("Hybrid GA-ACO", lambda: hybrid_ga_aco(packages, cars, depot)),
         ("GA", lambda: genetic_algorithm(packages, cars, depot)),
@@ -52,15 +57,17 @@ def solve():
         if "error" in res:
             print(f"{algo_name} failed with error: {res['error']}")
         else:
-            print(f"{algo_name}: {res['fitness']}")
+            print(f"{algo_name}: {res['fitness']} {res['time']}")
 
     valid_results = [res for res in results.values() if "fitness" in res]
     if not valid_results:
         return jsonify({"error": "All algorithms failed"}), 500
 
     best = min(valid_results, key=lambda x: x["fitness"])
+    print(f"Best solution by {best['algorithm']}: {best['fitness']} in {best['time']}s\n")
 
     return jsonify(best), 200
 
 if __name__ == '__main__':
+    os.makedirs("results", exist_ok=True)
     app.run(host='0.0.0.0', port=5001)

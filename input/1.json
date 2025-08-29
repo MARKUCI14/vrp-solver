@@ -1,0 +1,97 @@
+{
+  "depot": {
+	"id": 1,
+	"userId": 1,
+	"username": "johndoe",
+	"name": "Cluj Depot",
+	"address": "123 Main St, Cluj-Napoca, Romania",
+	"latitude": 46.78,
+	"longitude": 23.6665
+  },
+  "packages": [
+	{
+	  "id": 1,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "address": "Str. Regele Ferdinand 15, Cluj-Napoca",
+	  "latitude": 46.766,
+	  "longitude": 23.5907,
+	  "weight": 400.0,
+	  "name": "Package 1",
+	  "phoneNumber": "0721000001",
+	  "deliveryDate": [2025, 9, 1]
+	},
+	{
+	  "id": 2,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "address": "Str. Memorandumului 10, Cluj-Napoca",
+	  "latitude": 46.7702,
+	  "longitude": 23.5835,
+	  "weight": 350.0,
+	  "name": "Package 2",
+	  "phoneNumber": "0721000002",
+	  "deliveryDate": [2025, 9, 1]
+	},
+	{
+	  "id": 3,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "address": "Str. Napoca 25, Cluj-Napoca",
+	  "latitude": 46.7755,
+	  "longitude": 23.6012,
+	  "weight": 450.0,
+	  "name": "Package 3",
+	  "phoneNumber": "0721000003",
+	  "deliveryDate": [2025, 9, 1]
+	},
+	{
+	  "id": 4,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "address": "Str. Horea 12, Cluj-Napoca",
+	  "latitude": 46.779,
+	  "longitude": 23.598,
+	  "weight": 400.0,
+	  "name": "Package 4",
+	  "phoneNumber": "0721000004",
+	  "deliveryDate": [2025, 9, 1]
+	},
+	{
+	  "id": 5,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "address": "Str. Eroilor 8, Cluj-Napoca",
+	  "latitude": 46.781,
+	  "longitude": 23.595,
+	  "weight": 350.0,
+	  "name": "Package 5",
+	  "phoneNumber": "0721000005",
+	  "deliveryDate": [2025, 9, 1]
+	}
+  ],
+  "cars": [
+	{
+	  "id": 1,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "vin": "CLJ001",
+	  "make": "Ford",
+	  "model": "Transit",
+	  "year": 2018,
+	  "consumption": 10.5,
+	  "maxWeight": 1200.0
+	},
+	{
+	  "id": 2,
+	  "depotId": 1,
+	  "depotName": "Cluj Depot",
+	  "vin": "CLJ002",
+	  "make": "Renault",
+	  "model": "Master",
+	  "year": 2020,
+	  "consumption": 11.0,
+	  "maxWeight": 1000.0
+	}
+  ]
+}
