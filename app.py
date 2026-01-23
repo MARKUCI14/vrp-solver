@@ -1,7 +1,9 @@
 import time
 from flask import Flask, request, jsonify
+from codecarbon import EmissionsTracker
 import threading
 import os
+import signal
 
 from hybrid import hybrid_ga_aco
 from genetic_algorithm import genetic_algorithm
@@ -68,6 +70,18 @@ def solve():
 
     return jsonify(best), 200
 
+def handle_exit(signum, frame):
+    print("Shutting down gracefully...")
+    tracker.stop()
+    os._exit(0)
+
 if __name__ == '__main__':
     os.makedirs("results", exist_ok=True)
+    os.makedirs("metrics", exist_ok=True) 
+    tracker = EmissionsTracker(
+        project_name="vrp",
+        output_dir="./metrics",
+        measure_power_secs=5
+    )
+    tracker.start()
     app.run(host='0.0.0.0', port=5001)
