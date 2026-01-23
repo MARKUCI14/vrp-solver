@@ -45,6 +45,13 @@ def solve():
         ("PSO", lambda: PSO(packages, cars, depot).optimize())
     ]
 
+    tracker = EmissionsTracker(
+        project_name="vrp",
+        output_dir="./metrics",
+        measure_power_secs=5
+    )
+    tracker.start()
+
     results = {}
     threads = []
     for name, func in algorithms:
@@ -68,20 +75,15 @@ def solve():
     best = min(valid_results, key=lambda x: x["fitness"])
     print(f"Best solution by {best['algorithm']}: {best['fitness']} in {best['time']}s\n")
 
+    tracker.stop()
+
     return jsonify(best), 200
 
 def handle_exit(signum, frame):
     print("Shutting down gracefully...")
-    tracker.stop()
     os._exit(0)
 
 if __name__ == '__main__':
     os.makedirs("results", exist_ok=True)
     os.makedirs("metrics", exist_ok=True) 
-    tracker = EmissionsTracker(
-        project_name="vrp",
-        output_dir="./metrics",
-        measure_power_secs=5
-    )
-    tracker.start()
     app.run(host='0.0.0.0', port=5001)
