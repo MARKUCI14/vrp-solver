@@ -34,10 +34,17 @@ for i in range(1, 3):
         packages = data['packages']
         cars = data['cars']
         algorithms = [
-            ("Hybrid GA-ACO", lambda: hybrid_ga_aco(packages, cars, depot)),
-            ("GA", lambda: genetic_algorithm(packages, cars, depot)),
-            ("Simulated Annealing", lambda: simulated_annealing(packages, cars, depot)),
-            ("PSO", lambda: PSO(packages, cars, depot).optimize())
+            ("Hybrid GA-ACO", lambda packages=packages, cars=cars, depot=depot:
+             hybrid_ga_aco(packages, cars, depot)),
+
+            ("GA", lambda packages=packages, cars=cars, depot=depot:
+             genetic_algorithm(packages, cars, depot)),
+
+            ("Simulated Annealing", lambda packages=packages, cars=cars, depot=depot:
+             simulated_annealing(packages, cars, depot)),
+
+            ("PSO", lambda packages=packages, cars=cars, depot=depot:
+             PSO(packages, cars, depot).optimize())
         ]
 
         results = {}

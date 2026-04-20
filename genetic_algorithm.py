@@ -88,7 +88,7 @@ def generate_initial_population(pop_size, distance_matrix, packages, cars):
             while available_packages and sum(package_dict[pkg]['weight'] for pkg in car_route) < car_capacity:
                 closest_pkg = min(
                     available_packages,
-                    key=lambda pkg: distance_matrix[current_index][package_ids.index(pkg)+1]
+                    key=lambda pkg, ci=current_index: distance_matrix[ci][package_ids.index(pkg)+1]
                 )
                 pkg_weight = package_dict[closest_pkg]['weight']
                 if sum(package_dict[pkg]['weight'] for pkg in car_route) + pkg_weight <= car_capacity:
@@ -115,7 +115,7 @@ def tournament_selection(population, distance_matrix, packages, cars):
     selected.sort(key=lambda r: calculate_fitness(r, distance_matrix, packages, cars))
     return selected[0]
 
-def crossover(parent1, parent2, distance_matrix, packages, cars):
+def crossover(parent1, parent2, packages):
     package_ids = [pkg['id'] for pkg in packages]
     crossover_point = random.randint(1, len(package_ids)-1)
     child = {}
@@ -126,7 +126,7 @@ def crossover(parent1, parent2, distance_matrix, packages, cars):
         child[car_id] = combined
     return child
 
-def mutate(route, distance_matrix, packages, cars):
+def mutate(route, packages, cars):
     package_dict = {pkg['id']: pkg for pkg in packages}
     car_id = random.choice(list(route.keys()))
     car_route = route[car_id]
@@ -162,9 +162,9 @@ def genetic_algorithm(packages, cars, depot, pop_size=20, generations=50):
         for _ in range(pop_size):
             parent1 = tournament_selection(population, distance_matrix, packages, cars)
             parent2 = tournament_selection(population, distance_matrix, packages, cars)
-            child = crossover(parent1, parent2, distance_matrix, packages, cars)
+            child = crossover(parent1, parent2, packages)
             if random.random() < 0.1:
-                child = mutate(child, distance_matrix, packages, cars)
+                child = mutate(child, packages, cars)
             child = validate_route_capacity(child, packages, cars)
             new_population.append(child)
 
