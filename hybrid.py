@@ -124,7 +124,7 @@ def crossover(parent1, parent2, cars, packages):
             cp = random.randint(0, len(r1))
             child[car_id] = r1[:cp] + [p for p in r2 if p not in r1[:cp]]
 
-    all_assigned = set(pkg for r in child.values() for pkg in r)
+    all_assigned = {pkg for r in child.values() for pkg in r}
     unassigned = set(package_ids) - all_assigned
 
     for pkg in unassigned:
@@ -134,7 +134,7 @@ def crossover(parent1, parent2, cars, packages):
     return child
 
 
-def mutate(route, packages, cars):
+def mutate(route):
     car_ids = [cid for cid in route.keys() if route[cid]]
     if not car_ids:
         return route
